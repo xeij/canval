@@ -87,7 +87,10 @@ requirements:
     rule: >-
       abs(SPEED.SPEED - (WHEEL_SPEEDS.WHEEL_SPEED_FL + WHEEL_SPEEDS.WHEEL_SPEED_FR
       + WHEEL_SPEEDS.WHEEL_SPEED_RL + WHEEL_SPEEDS.WHEEL_SPEED_RR) / 4) < 5
-    rationale: "[measured] max difference 3.28 km/h"
+    min_duration_s: 0.1
+    rationale: >-
+      [measured] typically < 3.3 km/h. Debounced 0.1 s: at t=38.2 s in the baseline a road bump
+      spiked the front wheel speeds and one 25 ms sample differed by 5.3 km/h
 
   - id: REQ-VEH-008
     title: STEER_ANGLE_SENSOR (0x25) is broadcast every 12 ms

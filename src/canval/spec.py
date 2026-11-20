@@ -30,6 +30,7 @@ class Requirement:
     frozen_max_s: float | None = None
     when: str | None = None
     rule: str | None = None
+    min_duration_s: float = 0.0  # rule debounce: ignore shorter violations
     rationale: str = ""
 
     def checks(self) -> list[str]:

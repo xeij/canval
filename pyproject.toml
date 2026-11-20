@@ -33,6 +33,7 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 
 [tool.uv]
 # clone mode preserved a macOS "hidden" flag on the editable .pth file, which Python then skipped
