@@ -24,6 +24,16 @@ def _overlap(a0, a1, b0, b1, margin) -> bool:
     return a0 <= b1 + margin and b0 <= a1 + margin
 
 
+def is_new(f: Finding, baseline: list[Finding]) -> bool:
+    """True unless a baseline finding on the same requirement and check overlaps this one."""
+    return not any(
+        b.req_id == f.req_id
+        and b.check == f.check
+        and _overlap(f.t_start, f.t_end, b.t_start, b.t_end, 0.05)
+        for b in baseline
+    )
+
+
 def score(findings: dict[str, list[Finding]], faults: list[dict], baseline: str = "v1.0") -> dict:
     base = findings[baseline]
     per_fault, per_release = [], {}
@@ -31,16 +41,7 @@ def score(findings: dict[str, list[Finding]], faults: list[dict], baseline: str 
         if rel == baseline:
             continue
         rel_faults = [f for f in faults if f["release"] == rel]
-        new = [
-            f
-            for f in fs
-            if not any(
-                b.req_id == f.req_id
-                and b.check == f.check
-                and _overlap(f.t_start, f.t_end, b.t_start, b.t_end, 0.05)
-                for b in base
-            )
-        ]
+        new = [f for f in fs if is_new(f, base)]
         tp = [
             f
             for f in new

@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from canval import accuracy, inject, parse, spec, validators
+from canval import accuracy, inject, parse, report, spec, validators
 
 
 def _dbc_map(items: list[str], channels: list[str]) -> dict[str, str]:
@@ -94,7 +94,73 @@ def cmd_accuracy(a: argparse.Namespace) -> None:
         print(f"wrote {a.out}")
 
 
-def main(argv: list[str] | None = None) -> None:
+def _write_outputs(a, sp, logs, results, acc=None, sweep=None, **kw) -> None:
+    Path(a.out).write_text(report.render(sp, logs, results, acc, sweep, **kw))
+    print(f"report -> {a.out}")
+    if a.json:
+        payload = report.to_json(sp, results, acc, sweep)
+        Path(a.json).write_text(json.dumps(payload, indent=1, default=float))
+        print(f"json -> {a.json}")
+
+
+def cmd_validate(a: argparse.Namespace) -> int:
+    sp, log = _load(a.log, a.spec, a.dbc)
+    results = {Path(a.log).name: validators.validate(sp, log)}
+    for r in next(iter(results.values())):
+        print(f"{r.req_id:14s} {r.status}  {len(r.findings)} finding(s)  {r.title}")
+    _write_outputs(
+        a,
+        sp,
+        {Path(a.log).name: log},
+        results,
+        title="canval validation report",
+        data_note=f"Log: <code>{a.log}</code>",
+    )
+    return int(any(r.status == "FAIL" for r in next(iter(results.values()))))
+
+
+def cmd_regress(a: argparse.Namespace) -> int:
+    paths: dict[str, str] = {}
+    truth = None
+    if a.releases_dir:
+        d = Path(a.releases_dir)
+        truth = json.loads((d / "ground_truth.json").read_text())
+        paths = {rel: str(d / f) for rel, f in truth["files"].items()}
+    for item in a.release or []:
+        rel, path = item.split("=", 1)
+        paths[rel] = path
+    sp = spec.load_spec(a.spec)
+    if a.dbc:
+        sp.buses.update(_dbc_map(a.dbc, list(sp.buses)))
+    dbcs = parse.load_dbcs(sp.buses)
+    sp = spec.resolve(sp, dbcs)
+    logs, results = {}, {}
+    for rel, path in paths.items():
+        logs[rel] = validators.Log(parse.read_frames(path), dbcs)
+        results[rel] = validators.validate(sp, logs[rel])
+        fails = sum(r.status == "FAIL" for r in results[rel])
+        print(f"{rel}: {len(results[rel]) - fails} PASS, {fails} FAIL")
+    acc = None
+    if truth and truth["faults"]:
+        findings = {rel: [f for r in res for f in r.findings] for rel, res in results.items()}
+        acc = accuracy.score(findings, truth["faults"], baseline=next(iter(paths)))
+        print(
+            f"detected {acc['detected']}/{acc['faults']} injected faults, "
+            f"precision {acc['precision']:.3f}, strict {acc['strict_precision']:.3f}"
+        )
+    sweep = json.loads(Path(a.accuracy).read_text()) if a.accuracy else None
+    _write_outputs(a, sp, logs, results, acc, sweep)
+    first, last = results[next(iter(paths))], results[list(paths)[-1]]
+    regressed = [
+        r.req_id
+        for r, b in zip(last, first, strict=True)
+        if r.status == "FAIL" and b.status == "PASS"
+    ]
+    print(f"regressed in {list(paths)[-1]} vs {next(iter(paths))}: {regressed or 'none'}")
+    return int(bool(regressed))
+
+
+def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="canval")
     sub = p.add_subparsers(required=True)
 
@@ -126,8 +192,26 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--out", help="JSON output")
     s.set_defaults(fn=cmd_accuracy)
 
+    s = sub.add_parser("validate", help="validate one log against the spec")
+    s.add_argument("--log", required=True)
+    s.add_argument("--spec", required=True)
+    s.add_argument("--dbc", action="append", help="override spec DBCs: CHANNEL=PATH or PATH")
+    s.add_argument("--out", required=True, help="HTML report")
+    s.add_argument("--json", help="JSON results for CI")
+    s.set_defaults(fn=cmd_validate)
+
+    s = sub.add_parser("regress", help="validate several releases and compare them")
+    s.add_argument("--releases-dir", help="output of `canval inject` (uses its ground truth)")
+    s.add_argument("--release", action="append", help="NAME=PATH, first one is the baseline")
+    s.add_argument("--spec", required=True)
+    s.add_argument("--dbc", action="append", help="override spec DBCs: CHANNEL=PATH or PATH")
+    s.add_argument("--accuracy", help="JSON from `canval accuracy` to include in the report")
+    s.add_argument("--out", required=True, help="HTML report")
+    s.add_argument("--json", help="JSON results for CI")
+    s.set_defaults(fn=cmd_regress)
+
     a = p.parse_args(argv)
-    a.fn(a)
+    return a.fn(a) or 0
 
 
 if __name__ == "__main__":

@@ -128,7 +128,6 @@ def check_timing(req: Requirement, log: Log) -> tuple[list[Finding], dict]:
         "p95_ms": float(np.percentile(dt, 95)),
         "max_ms": float(dt.max()),
         "jitter_p95_ms": float(np.percentile(dev, 95)),
-        "dt_ms": dt.round(3).tolist(),
     }
     out = []
     if abs(stats["mean_ms"] - req.cycle_ms) > req.tolerance_ms:
