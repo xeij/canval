@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+from pathlib import Path
 
-from canval import parse
+from canval import accuracy, inject, parse, spec, validators
 
 
 def _dbc_map(items: list[str], channels: list[str]) -> dict[str, str]:
@@ -43,6 +45,55 @@ def cmd_decode(a: argparse.Namespace) -> None:
         print(f"wrote {a.out}")
 
 
+def _load(log_path: str, spec_path: str, dbc: list[str] | None):
+    sp = spec.load_spec(spec_path)
+    if dbc:
+        sp.buses.update(_dbc_map(dbc, list(sp.buses)))
+    log = validators.Log.load(log_path, sp)
+    return spec.resolve(sp, log.dbcs), log
+
+
+def cmd_inject(a: argparse.Namespace) -> None:
+    sp, log = _load(a.log, a.spec, a.dbc)
+    out = Path(a.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    truth, files = [], {}
+    for rel, (frames, faults) in inject.make_releases(log, sp, a.seed).items():
+        # python-can reads every suffix, so "v1.0.log.gz" would look like format ".0.log.gz"
+        files[rel] = f"{rel.replace('.', '_')}.log.gz"
+        parse.write_frames(frames, out / files[rel])
+        truth += [f.to_dict() for f in faults]
+        print(f"{rel}: {len(faults)} faults, {len(frames)} frames -> {out / files[rel]}")
+    meta = {
+        "source_log": a.log,
+        "t0": log.t0,
+        "seed": a.seed,
+        "files": files,
+        "note": "v1.0 is the unmodified real log; v1.1/v1.2 are synthetic faults injected "
+        "into it. They are not real software releases.",
+        "faults": truth,
+    }
+    (out / "ground_truth.json").write_text(json.dumps(meta, indent=1))
+    print(f"ground truth -> {out / 'ground_truth.json'}")
+
+
+def cmd_accuracy(a: argparse.Namespace) -> None:
+    sp, log = _load(a.log, a.spec, a.dbc)
+    sc = accuracy.sweep(log, sp, range(a.seeds))
+    print(
+        f"{sc['faults']} faults over {a.seeds} seeds: detected {sc['detected']} "
+        f"(recall {sc['recall']:.3f}); {sc['new_findings']} new findings, "
+        f"{sc['true_positive']} explained (precision {sc['precision']:.3f}), "
+        f"{sc['strict_true_positive']} on the expected requirement "
+        f"(strict precision {sc['strict_precision']:.3f})"
+    )
+    for t, d in sorted(sc["by_type"].items()):
+        print(f"  {t:14s} {d['detected']:3d} / {d['injected']:3d}")
+    if a.out:
+        Path(a.out).write_text(json.dumps(sc, indent=1, default=float))
+        print(f"wrote {a.out}")
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="canval")
     sub = p.add_subparsers(required=True)
@@ -58,6 +109,22 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--dbc", action="append", required=True, help="CHANNEL=PATH or PATH")
     s.add_argument("--out", help="optional CSV output")
     s.set_defaults(fn=cmd_decode)
+
+    s = sub.add_parser("inject", help="make fault-injected releases v1.0/v1.1/v1.2 + ground truth")
+    s.add_argument("--log", required=True, help="clean log")
+    s.add_argument("--spec", required=True)
+    s.add_argument("--dbc", action="append", help="override spec DBCs: CHANNEL=PATH or PATH")
+    s.add_argument("--out-dir", required=True)
+    s.add_argument("--seed", type=int, default=7)
+    s.set_defaults(fn=cmd_inject)
+
+    s = sub.add_parser("accuracy", help="detection precision/recall over many fault seeds")
+    s.add_argument("--log", required=True, help="clean log")
+    s.add_argument("--spec", required=True)
+    s.add_argument("--dbc", action="append", help="override spec DBCs: CHANNEL=PATH or PATH")
+    s.add_argument("--seeds", type=int, default=30)
+    s.add_argument("--out", help="JSON output")
+    s.set_defaults(fn=cmd_accuracy)
 
     a = p.parse_args(argv)
     a.fn(a)
