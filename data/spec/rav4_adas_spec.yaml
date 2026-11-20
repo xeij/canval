@@ -1,0 +1,249 @@
+# Interface spec for the 2018 Toyota RAV4 log (comma2k19 segment 40), written as a requirements doc.
+#
+# NOT an OEM specification: Toyota's interface specs are not public. Each number comes from one of:
+#   [DBC]       the signal's min/max/unit in the opendbc DBC
+#   [openpilot] openpilot's Toyota actuator limits (opendbc/car/toyota/values.py:
+#               STEER_MAX = 1500, ACCEL_MIN = -3.5 m/s^2, ACCEL_MAX = 2.0 m/s^2)
+#   [measured]  measured on the unmodified real log (the v1.0 baseline):
+#               cycle_ms     = mean inter-arrival time, rounded
+#               tolerance_ms = p95 of |dt - cycle_ms| over any 1 s window may not exceed this;
+#                              set to ~1.25x the worst 1 s window in the baseline, because the log's
+#                              timestamps are host-side and already carry several ms of jitter
+#               max_gap_ms   = any single gap above this is a dropout; >= 3 cycles and above the
+#                              largest baseline gap
+#               frozen_max_s = several times the longest unchanged run in the baseline
+#
+# Signal references in `when` and `rule` are [bus:]MESSAGE.SIGNAL; without a bus prefix the
+# requirement's own bus is used. `A -> B` means "whenever A holds, B must hold".
+
+source: >-
+  Derived from opendbc toyota_nodsu_pt + toyota_adas DBCs, openpilot Toyota limits, and timing
+  measured on comma2k19 RAV4 segment 40. Not an OEM spec.
+
+buses:
+  can0: {dbc: ../dbc/toyota_nodsu_pt_generated.dbc}       # vehicle bus, received
+  can0_tx: {dbc: ../dbc/toyota_nodsu_pt_generated.dbc}    # openpilot -> vehicle bus
+  can1: {dbc: ../dbc/toyota_adas.dbc}                     # radar bus, received
+
+requirements:
+  # ---------------- vehicle state (bus 0) ----------------
+  - id: REQ-VEH-001
+    title: SPEED (0xB4) is broadcast every 24 ms
+    bus: can0
+    message: SPEED
+    cycle_ms: 24
+    tolerance_ms: 13
+    max_gap_ms: 75
+    rationale: "[measured] mean 24.13 ms, worst 1 s window p95 dev 10.06 ms, max gap 39.2 ms"
+
+  - id: REQ-VEH-002
+    title: Vehicle speed is within 0..250 km/h
+    bus: can0
+    message: SPEED
+    signal: SPEED
+    unit: km/h
+    range: [0, 250]
+    rationale: "[DBC] SPEED.SPEED [0|250] km/h"
+
+  - id: REQ-VEH-003
+    title: SPEED checksum is valid
+    bus: can0
+    message: SPEED
+    checksum: {signal: CHECKSUM, algorithm: toyota}
+    rationale: "[DBC] CHECKSUM signal in the last byte"
+
+  - id: REQ-VEH-004
+    title: Vehicle speed does not freeze while moving
+    bus: can0
+    message: SPEED
+    signal: SPEED
+    frozen_max_s: 0.5
+    when: "SPEED.SPEED > 10"
+    rationale: "[measured] longest unchanged run 0.08 s"
+
+  - id: REQ-VEH-005
+    title: WHEEL_SPEEDS (0xAA) is broadcast every 12 ms
+    bus: can0
+    message: WHEEL_SPEEDS
+    cycle_ms: 12
+    tolerance_ms: 13
+    max_gap_ms: 50
+    rationale: "[measured] mean 12.06 ms, worst window 10.27 ms, max gap 26.5 ms"
+
+  - id: REQ-VEH-006
+    title: Front-left wheel speed is within 0..250 km/h and does not freeze while moving
+    bus: can0
+    message: WHEEL_SPEEDS
+    signal: WHEEL_SPEED_FL
+    unit: km/h
+    range: [0, 250]
+    frozen_max_s: 0.5
+    when: "SPEED.SPEED > 10"
+    rationale: "[DBC] unit km/h, no DBC range so the SPEED range is reused; [measured] longest unchanged run 0.04 s"
+
+  - id: REQ-VEH-007
+    title: Vehicle speed agrees with the mean wheel speed within 5 km/h
+    bus: can0
+    rule: >-
+      abs(SPEED.SPEED - (WHEEL_SPEEDS.WHEEL_SPEED_FL + WHEEL_SPEEDS.WHEEL_SPEED_FR
+      + WHEEL_SPEEDS.WHEEL_SPEED_RL + WHEEL_SPEEDS.WHEEL_SPEED_RR) / 4) < 5
+    rationale: "[measured] max difference 3.28 km/h"
+
+  - id: REQ-VEH-008
+    title: STEER_ANGLE_SENSOR (0x25) is broadcast every 12 ms
+    bus: can0
+    message: STEER_ANGLE_SENSOR
+    cycle_ms: 12
+    tolerance_ms: 12
+    max_gap_ms: 50
+    rationale: "[measured] mean 12.06 ms, worst window 9.46 ms, max gap 28.7 ms"
+
+  - id: REQ-VEH-009
+    title: Steering angle is within +-500 deg
+    bus: can0
+    message: STEER_ANGLE_SENSOR
+    signal: STEER_ANGLE
+    unit: deg
+    range: dbc
+    rationale: "[DBC] STEER_ANGLE [-500|500] deg"
+
+  - id: REQ-VEH-010
+    title: STEER_TORQUE_SENSOR (0x260) every 20 ms with a valid checksum
+    bus: can0
+    message: STEER_TORQUE_SENSOR
+    cycle_ms: 20
+    tolerance_ms: 15
+    max_gap_ms: 60
+    checksum: {signal: CHECKSUM, algorithm: toyota}
+    rationale: "[measured] mean 20.00 ms, worst window 11.97 ms, max gap 34.6 ms"
+
+  - id: REQ-VEH-011
+    title: EPS torque does not freeze while moving
+    bus: can0
+    message: STEER_TORQUE_SENSOR
+    signal: STEER_TORQUE_EPS
+    frozen_max_s: 0.5
+    when: "SPEED.SPEED > 10"
+    rationale: "[measured] longest unchanged run 0.12 s"
+
+  # ---------------- adaptive cruise ----------------
+  - id: REQ-ACC-001
+    title: PCM_CRUISE (0x1D2) every 32 ms with a valid checksum
+    bus: can0
+    message: PCM_CRUISE
+    cycle_ms: 32
+    tolerance_ms: 15
+    max_gap_ms: 100
+    checksum: {signal: CHECKSUM, algorithm: toyota}
+    rationale: "[measured] mean 31.74 ms, worst window 12.12 ms, max gap 45.6 ms"
+
+  - id: REQ-ACC-002
+    title: ACC is only active above 25 km/h
+    bus: can0
+    rule: "PCM_CRUISE.CRUISE_ACTIVE == 1 -> SPEED.SPEED > 25"
+    rationale: "Example cross-signal rule; threshold chosen below the 29.4 km/h minimum in the log"
+
+  - id: REQ-ACC-003
+    title: ACC_CONTROL (0x343) is sent every 30 ms with a valid checksum
+    bus: can0_tx
+    message: ACC_CONTROL
+    cycle_ms: 30
+    tolerance_ms: 20
+    max_gap_ms: 100
+    checksum: {signal: CHECKSUM, algorithm: toyota}
+    rationale: "[measured] mean 30.00 ms, worst window 15.69 ms, max gap 46.9 ms"
+
+  - id: REQ-ACC-004
+    title: Commanded acceleration is within -3.5..2.0 m/s^2
+    bus: can0_tx
+    message: ACC_CONTROL
+    signal: ACCEL_CMD
+    unit: m/s^2
+    range: [-3.5, 2.0]
+    rationale: "[openpilot] ACCEL_MIN / ACCEL_MAX"
+
+  - id: REQ-ACC-005
+    title: No acceleration is commanded while ACC is not active
+    bus: can0_tx
+    rule: "can0:PCM_CRUISE.CRUISE_ACTIVE == 0 -> ACC_CONTROL.ACCEL_CMD == 0"
+    rationale: "openpilot zeroes the command when disengaged; holds on all 300 baseline frames"
+
+  - id: REQ-ACC-006
+    title: ALLOW_LONG_PRESS stays within its DBC range
+    bus: can0_tx
+    message: ACC_CONTROL
+    signal: ALLOW_LONG_PRESS
+    range: dbc
+    rationale: "[DBC] [0|2]. The real log sends 3, so this fails on the baseline: a DBC/sender mismatch"
+
+  # ---------------- lane keeping (openpilot -> EPS) ----------------
+  - id: REQ-LKA-001
+    title: STEERING_LKA (0x2E4) is sent every 10 ms
+    bus: can0_tx
+    message: STEERING_LKA
+    cycle_ms: 10
+    tolerance_ms: 15
+    max_gap_ms: 50
+    rationale: "[measured] mean 10.00 ms, worst window 12.08 ms, max gap 29.1 ms"
+
+  - id: REQ-LKA-002
+    title: STEERING_LKA rolling counter increments by 1 (mod 64)
+    bus: can0_tx
+    message: STEERING_LKA
+    counter: COUNTER
+    rationale: "[DBC] 6-bit COUNTER"
+
+  - id: REQ-LKA-003
+    title: STEERING_LKA checksum is valid
+    bus: can0_tx
+    message: STEERING_LKA
+    checksum: {signal: CHECKSUM, algorithm: toyota}
+    rationale: "[DBC] CHECKSUM signal in the last byte"
+
+  - id: REQ-LKA-004
+    title: Steering torque command is within +-1500
+    bus: can0_tx
+    message: STEERING_LKA
+    signal: STEER_TORQUE_CMD
+    range: [-1500, 1500]
+    rationale: "[openpilot] STEER_MAX = 1500 (unitless EPS torque units)"
+
+  - id: REQ-LKA-005
+    title: No steering torque is commanded without a steer request
+    bus: can0_tx
+    rule: "STEERING_LKA.STEER_REQUEST == 0 -> STEERING_LKA.STEER_TORQUE_CMD == 0"
+    rationale: "Safety invariant; holds on all 916 baseline frames with STEER_REQUEST = 0"
+
+  # ---------------- radar (bus 1) ----------------
+  - id: REQ-RADAR-001
+    title: Radar track TRACK_A_0 (0x210) is sent every 50 ms
+    bus: can1
+    message: TRACK_A_0
+    cycle_ms: 50
+    tolerance_ms: 8
+    max_gap_ms: 150
+    rationale: "[measured] mean 50.00 ms, worst window 5.79 ms, max gap 56.9 ms"
+
+  - id: REQ-RADAR-002
+    title: TRACK_A_0 rolling counter increments by 1 (mod 256)
+    bus: can1
+    message: TRACK_A_0
+    counter: COUNTER
+    rationale: "[DBC] 8-bit COUNTER"
+
+  - id: REQ-RADAR-003
+    title: TRACK_A_0 checksum is valid
+    bus: can1
+    message: TRACK_A_0
+    checksum: {signal: CHECKSUM, algorithm: toyota}
+    rationale: "[DBC] CHECKSUM signal in the last byte"
+
+  - id: REQ-RADAR-004
+    title: Valid radar track longitudinal distance is within 0..300 m
+    bus: can1
+    message: TRACK_A_0
+    signal: LONG_DIST
+    unit: m
+    range: dbc
+    when: "TRACK_A_0.VALID == 1"
+    rationale: "[DBC] [0|300] m. Invalid tracks carry a 327.64 m sentinel, hence the VALID condition"
