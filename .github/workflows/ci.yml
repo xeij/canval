@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --python ${{ matrix.python }}
+      - run: uv run ruff check src tests
+      - run: uv run ruff format --check src tests
+      - run: uv run pytest -q
+
+  regression-report:
+    # Builds the fault-injected releases and the HTML/JSON report as CI artifacts.
+    # `canval regress` exits 1 when the newest release regresses against the baseline; v1.2
+    # contains injected faults on purpose, so that exit code is expected here.
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: uv run canval inject --log data/raw/rav4_2018_seg40.log.gz --spec data/spec/rav4_adas_spec.yaml --out-dir out/releases
+      - run: uv run canval accuracy --log data/raw/rav4_2018_seg40.log.gz --spec data/spec/rav4_adas_spec.yaml --seeds 30 --out out/accuracy.json
+      - name: regress (expected to report regressions)
+        run: |
+          set +e
+          uv run canval regress --releases-dir out/releases --spec data/spec/rav4_adas_spec.yaml \
+            --accuracy out/accuracy.json --out out/report.html --json out/results.json
+          code=$?
+          test $code -eq 1 || { echo "expected exit 1 (regression found), got $code"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: regression-report
+          path: |
+            out/report.html
+            out/results.json
+            out/accuracy.json
+            out/releases/ground_truth.json
