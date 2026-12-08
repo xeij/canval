@@ -240,3 +240,7 @@ docs/         integration_procedure.md, report screenshots
 Release validation procedure: [docs/integration_procedure.md](docs/integration_procedure.md).
 
 ![Violation plot: implausible vehicle speed caught by REQ-VEH-007](docs/report_violation.png)
+
+## License
+
+MIT, matching `pyproject.toml`. The DBC files and the RAV4 log come from commaai projects, which are also MIT; see `data/dbc/LICENSE` and `data/raw/PROVENANCE.md`.
