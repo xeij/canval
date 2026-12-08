@@ -209,6 +209,16 @@ Every miss has a measured cause:
 3. `tests/test_validators.py`: add a test with a hand-made log that passes, and one that fails in a known window.
 4. Optional, so `canval accuracy` measures the new check's recall: in `src/canval/inject.py`, add a fault type to `TYPES` and `EXPECTED_CHECK`, pick its targets in `_targets`, and write the mutation in `inject()`.
 
+## Status
+
+The full pipeline works end to end on the reference log: decode, validate, inject faults, score accuracy, and the regression report. All 33 tests pass. CI runs ruff, pytest on Python 3.11 and 3.12, and the regression report on every push.
+
+Not done yet:
+
+- More than one log.
+- A false-alarm rate measured on new real drives.
+- The items under Limitations.
+
 ## Limitations
 
 - **CAN only.** There is no Automotive Ethernet, radar point cloud, camera or lidar support. Only classic CAN frames have been exercised. python-can reads CAN-FD frames, but no CAN-FD data has been tested.
