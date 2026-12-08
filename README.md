@@ -198,6 +198,17 @@ Every miss has a measured cause:
 - **Dropped frames (1 miss).** Two PCM_CRUISE frames were dropped over 0.068 s. The resulting gap stayed under the 100 ms `max_gap_ms`.
 - **Bad checksum (1 miss).** The two flipped bits were bit 7 of payload byte 6 and bit 7 of the checksum byte itself. Both the payload sum and the stored checksum dropped by 128, so the frame still verifies. An additive checksum cannot catch this, and a CRC would.
 
+## Adding requirements and checks
+
+**A new requirement needs no code.** Add an entry to the spec YAML. The fields it sets decide which checks run, as the Checks table above shows: `cycle_ms` adds the timing check, `range` adds the range check, `rule` adds the rule check, and so on. At load time, `load_spec` rejects unknown keys, and `resolve` rejects any message or signal that the DBC for that bus doesn't define. A typo therefore fails loudly instead of silently passing.
+
+**A new check type takes four small changes:**
+
+1. `src/canval/spec.py`: add the field that turns it on to the `Requirement` dataclass, and add the check's name in `Requirement.checks()`.
+2. `src/canval/validators.py`: write `check_<name>(req, log) -> list[Finding]`, tagging each finding with `req.id`, and register it in `CHECKS`.
+3. `tests/test_validators.py`: add a test with a hand-made log that passes, and one that fails in a known window.
+4. Optional, so `canval accuracy` measures the new check's recall: in `src/canval/inject.py`, add a fault type to `TYPES` and `EXPECTED_CHECK`, pick its targets in `_targets`, and write the mutation in `inject()`.
+
 ## Limitations
 
 - **CAN only.** There is no Automotive Ethernet, radar point cloud, camera or lidar support. Only classic CAN frames have been exercised. python-can reads CAN-FD frames, but no CAN-FD data has been tested.
